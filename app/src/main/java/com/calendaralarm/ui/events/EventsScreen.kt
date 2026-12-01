@@ -1,5 +1,6 @@
 package com.calendaralarm.ui.events
 
+import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,12 +18,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,18 +44,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -61,15 +65,28 @@ import com.calendaralarm.domain.LEAD_TIME_CHOICES
 import com.calendaralarm.ui.leadtime.CustomMinutesField
 import com.calendaralarm.ui.leadtime.LeadMinutesInput
 import com.calendaralarm.ui.leadtime.parseLeadMinutes
+import com.calendaralarm.ui.permissions.AppPermissions
 import com.calendaralarm.ui.theme.CalendarAlarmTheme
 import java.time.Instant
 import java.time.LocalDate
 
 @Composable
-fun EventsRoute(viewModel: EventsViewModel, onConnect: () -> Unit, onOpenSettings: () -> Unit) {
+fun EventsRoute(
+    viewModel: EventsViewModel,
+    onConnect: () -> Unit,
+    onOpenSettings: () -> Unit,
+    permissions: AppPermissions? = null,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshIfStale() }
+    val context = LocalContext.current
+    var warning by remember { mutableStateOf<AlarmWarning?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshIfStale()
+        warning = permissions?.let(::alarmWarning)
+    }
     EventsScreen(
+        alarmWarning = warning?.text,
+        onFixAlarmWarning = { warning?.fix?.let { runCatching { context.startActivity(it) } } },
         state = state,
         onRefresh = viewModel::refresh,
         onToggle = viewModel::toggle,
@@ -88,6 +105,8 @@ fun EventsScreen(
     onSetLead: (EventRow, List<Int>?) -> Unit,
     onConnect: () -> Unit,
     onOpenSettings: () -> Unit,
+    alarmWarning: String? = null,
+    onFixAlarmWarning: () -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<EventRow?>(null) }
     Scaffold(
@@ -100,7 +119,22 @@ fun EventsScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+        alarmWarning?.let { text ->
+            Card(
+                onClick = onFixAlarmWarning,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
             when (state) {
                 EventsUiState.Loading -> Message("Loading your calendar…")
                 EventsUiState.NotConnected -> Message("Connect your Google Calendar to pick meetings.", "Connect", onConnect)
@@ -117,6 +151,7 @@ fun EventsScreen(
                     }
                 }
             }
+        }
         }
     }
     editing?.let { row ->
@@ -318,3 +353,23 @@ private fun EventsErrorPreview() = CalendarAlarmTheme {
 private fun EventsNotConnectedPreview() = CalendarAlarmTheme {
     EventsScreen(EventsUiState.NotConnected, {}, {}, { _, _ -> }, {}, {})
 }
+
+private data class AlarmWarning(val text: String, val fix: Intent?)
+
+/** The most important missing permission that keeps a ringing alarm from being visible, if any. */
+private fun alarmWarning(permissions: AppPermissions): AlarmWarning? = when {
+    !permissions.notificationsGranted() -> AlarmWarning(
+        "Notifications for Calendar Alarm are off, so alarms can ring without showing anything to stop them. Tap to allow.",
+        permissions.notificationSettingsIntent(),
+    )
+    !permissions.fullScreenGranted() -> AlarmWarning(
+        "Full-screen alarms are off, so alarms only show as a notification. Tap to allow them over the lock screen.",
+        permissions.fullScreenSettingsIntent(),
+    )
+    !permissions.exactAlarmsGranted() -> AlarmWarning(
+        "Alarms aren't allowed, so they may ring late. Tap to allow.",
+        permissions.exactAlarmSettingsIntent(),
+    )
+    else -> null
+}
+
