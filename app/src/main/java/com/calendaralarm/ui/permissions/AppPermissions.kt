@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.calendaralarm.alarm.ringing.RingingService
 
 /** What the app needs from the user for alarms to work reliably. */
 data class PermissionState(
@@ -45,10 +46,16 @@ class AppPermissions(context: Context) : PermissionChecker {
             ?.isIgnoringBatteryOptimizations(context.packageName) ?: true,
     )
 
-    fun notificationsGranted(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    } else {
-        NotificationManagerCompat.from(context).areNotificationsEnabled()
+    fun notificationsGranted(): Boolean {
+        val appLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+        // The "Meeting alarms" channel can be switched off on its own; then alarms ring without anything on screen.
+        val channel = context.getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(RingingService.CHANNEL_ID)
+        return appLevel && channel?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun exactAlarmsGranted(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||

@@ -1,6 +1,11 @@
 package com.calendaralarm
 
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.calendaralarm.alarm.ringing.RingingActivity
+import com.calendaralarm.alarm.ringing.RingingService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +58,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val start = if (onboardingStore.completed) Routes.EVENTS else Routes.ONBOARDING
+        // If an alarm is ringing (e.g. its notification was missed), opening the app shows the alarm screen,
+        // so it can always be stopped.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RingingService.current.collect { ringing ->
+                    if (ringing != null) startActivity(RingingActivity.intent(this@MainActivity))
+                }
+            }
+        }
         setContent {
             CalendarAlarmTheme {
                 AppNavHost(start)
@@ -90,7 +104,7 @@ class MainActivity : ComponentActivity() {
             composable(Routes.EVENTS) {
                 val viewModel: EventsViewModel = hiltViewModel()
                 val connect = rememberConnect { viewModel.refresh() }
-                EventsRoute(viewModel, onConnect = connect, onOpenSettings = { nav.navigate(Routes.SETTINGS) })
+                EventsRoute(viewModel, onConnect = connect, onOpenSettings = { nav.navigate(Routes.SETTINGS) }, permissions = permissions)
             }
             composable(Routes.SETTINGS) {
                 val viewModel: SettingsViewModel = hiltViewModel()
